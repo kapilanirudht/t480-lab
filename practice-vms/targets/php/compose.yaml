@@ -1,0 +1,19 @@
+# TUDO (PHP + PostgreSQL). Mirrors the upstream compose file, with PostgreSQL pinned.
+services:
+  app:
+    container_name: tudo-app
+    build: {context: ./src/tudo, dockerfile: docker/app/Dockerfile}
+    ports: ["8000:80"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    restart: unless-stopped
+  db:
+    container_name: tudo-db
+    image: postgres:18
+    environment: {POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: tudo}
+    volumes: ["./src/tudo/docker/init.sql:/docker-entrypoint-initdb.d/init.sql"]
+    command: ["postgres", "-c", "log_statement=all"]
+    restart: unless-stopped
+  admin:
+    container_name: tudo-admin
+    build: ./src/tudo/docker/admin
+    restart: unless-stopped
