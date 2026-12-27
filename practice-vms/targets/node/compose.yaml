@@ -1,0 +1,17 @@
+services:
+  app:
+    build: {context: ./src/dvna, dockerfile: ../../Dockerfile}
+    ports: ["9090:9090"]
+    environment: &db
+      MYSQL_USER: dvna
+      MYSQL_PASSWORD: passw0rd
+      MYSQL_DATABASE: dvna
+      MYSQL_HOST: mysql-db
+      MYSQL_PORT: "3306"
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    depends_on: [mysql-db]
+    restart: unless-stopped
+  mysql-db:
+    image: mysql:5.7
+    environment: *db
+    restart: unless-stopped

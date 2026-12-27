@@ -34,3 +34,5 @@ The script is safe to run again. It:
 ## Keep vulnerable VMs contained
 
 Practice targets are deliberately vulnerable. The default NAT network blocks connections from your LAN into them, but they can still connect out to your LAN and the internet. For targets you do not trust, use a libvirt network with no `<forward>` element, and do not bridge them to your home network.
+
+[practice-vms/](practice-vms/README.md) creates such a network, with vulnerable practice apps, snapshots and reset.
