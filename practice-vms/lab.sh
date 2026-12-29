@@ -159,8 +159,8 @@ fetch_base_image() {
   install -d -m 755 "$IMAGES"
   [[ -f $IMAGES/base.qcow2 ]] && return
   log "Downloading the Ubuntu 24.04 cloud image"
-  curl -fL -o "$IMAGES/$IMAGE_NAME" "$IMAGE_URL/$IMAGE_NAME"
-  curl -fsSL "$IMAGE_URL/SHA256SUMS" | grep " \*\?$IMAGE_NAME\$" |
+  curl -fL --retry 3 -o "$IMAGES/$IMAGE_NAME" "$IMAGE_URL/$IMAGE_NAME"
+  curl -fsSL --retry 3 "$IMAGE_URL/SHA256SUMS" | grep " \*\?$IMAGE_NAME\$" |
     (cd "$IMAGES" && sha256sum -c -) || die "image checksum mismatch"
   mv "$IMAGES/$IMAGE_NAME" "$IMAGES/base.qcow2"
 }
@@ -171,24 +171,26 @@ provision_script() {
   echo '#!/bin/bash'
   echo 'set -euxo pipefail'
   echo 'export DEBIAN_FRONTEND=noninteractive'
-  echo 'apt-get update'
+  # Mirrors and registries time out now and then, so try downloads three times.
+  echo 'retry() { local i; for i in 1 2; do "$@" && return; sleep 30; done; "$@"; }'
+  echo 'retry apt-get update'
   if [[ $v == attacker ]]; then
     cat <<'SH'
-apt-get install -y git python3-requests python3-bs4 netcat-openbsd socat curl jq tmux vim
+retry apt-get install -y git python3-requests python3-bs4 netcat-openbsd socat curl jq tmux vim
 for list in /opt/oswe/*.sources; do
-  bash /opt/oswe/fetch-sources.sh "$list" /home/lab/source
+  retry bash /opt/oswe/fetch-sources.sh "$list" /home/lab/source
 done
 chown -R lab:lab /home/lab/source
 SH
     return
   fi
   cat <<'SH'
-apt-get install -y git curl docker.io docker-compose-v2 docker-buildx
+retry apt-get install -y git curl docker.io docker-compose-v2 docker-buildx
 usermod -aG docker lab
-bash /opt/oswe/fetch-sources.sh /opt/oswe/sources /opt/oswe/src
+retry bash /opt/oswe/fetch-sources.sh /opt/oswe/sources /opt/oswe/src
 cd /opt/oswe
-docker compose -p oswe pull --ignore-buildable
-docker compose -p oswe build
+retry docker compose -p oswe pull --ignore-buildable
+retry docker compose -p oswe build
 cat >/etc/systemd/system/oswe-target.service <<'UNIT'
 [Unit]
 Description=OSWE practice target
@@ -247,7 +249,7 @@ YAML
     fi
     cat <<'YAML'
 runcmd:
-  - [bash, -c, "bash /opt/oswe/provision.sh >/var/log/oswe-provision.log 2>&1 && touch /etc/cloud/cloud-init.disabled && poweroff"]
+  - [bash, -c, "bash /opt/oswe/provision.sh >/var/log/oswe-provision.log 2>&1 && touch /etc/cloud/cloud-init.disabled && poweroff || touch /var/tmp/oswe-failed"]
 YAML
   } >"$work/user-data"
   printf 'instance-id: %s\nlocal-hostname: %s\n' "$(dom "$v")" "$v" >"$work/meta-data"
@@ -256,8 +258,13 @@ YAML
   cloud-localds -N "$work/network-config" "$IMAGES/$v-seed.iso" "$work/user-data" "$work/meta-data"
 }
 
+# During a build the VM is on the default network, where its address is not fixed.
+build_ip() {
+  virsh domifaddr "$(dom "$1")" 2>/dev/null | awk '/ipv4/ && !n++ {sub("/.*", "", $4); print $4}'
+}
+
 build_one() {
-  local v=$1 _ mem cpus disk work waited=0
+  local v=$1 _ mem cpus disk work ip waited=0
   if exists "$v"; then log "$v already exists, skipping (destroy it to rebuild)"; return; fi
   read -r _ mem cpus disk <<<"${VMS[$v]}"
   virsh net-list --name | grep -qx default || virsh net-start default
@@ -276,6 +283,13 @@ build_one() {
   while [[ $(virsh domstate "$(dom "$v")") != "shut off" ]]; do
     sleep 10
     waited=$((waited + 10))
+    ip=$(build_ip "$v") || ip=""
+    if [[ -n $ip ]] && ssh_to "$ip" test -e /var/tmp/oswe-failed </dev/null 2>/dev/null; then
+      ssh_to "$ip" sudo tail -n 30 /var/log/oswe-provision.log </dev/null >&2 || true
+      die "$v failed to build (end of its log is above). It is still running; read the rest with
+  ssh -i $(key_file) lab@$ip sudo less /var/log/oswe-provision.log
+then run: sudo ./lab.sh destroy $v"
+    fi
     if ((waited >= BUILD_TIMEOUT)); then
       virsh domifaddr "$(dom "$v")" || true
       die "$v did not finish. Log in to the address above with
@@ -362,13 +376,19 @@ cmd_status() {
   done
 }
 
-vm_ssh() {
-  local v=$1
+ssh_to() {
+  local ip=$1
   shift
   # Host keys change on every rebuild, and the bridge is local to this machine.
   runuser -u "$LAB_USER" -- ssh -i "$(key_file)" -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 \
-    "lab@$(ip_of "$v")" "$@"
+    "lab@$ip" "$@"
+}
+
+vm_ssh() {
+  local v=$1
+  shift
+  ssh_to "$(ip_of "$v")" "$@"
 }
 
 cmd_source() {
