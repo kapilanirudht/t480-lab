@@ -16,13 +16,13 @@ All six together use about 19 GB of RAM. TUDO is the closest to an exam-style ch
 
 ## What has been tested
 
+On a T480 running Ubuntu 26.04, on 2026-12-29:
+
 | Tested | Not tested |
 |---|---|
-| `node`, `java` and `dotnet` app images build and answer requests in Docker | `php` and `python` app images (the test machine could not reach the Debian package mirror) |
-| Network and firewall rules, with simulated VM, host and LAN | Creating real VMs, first boot, snapshot and reset (no KVM on the test machine) |
-| The edit that moves a VM to the isolated network | A full `build` on a T480 |
-
-Expect to fix something on the first real run. If a build stops, the script tells you which log to read.
+| All six VMs build, boot and pass `verify` | The Java and PHP remote debuggers |
+| `reset` and `snapshot` on all six | Reaching the lab from another computer |
+| From `attacker`: sign-in or register on TUDO, DVNA, java-sec-code and DVCSharp API, and database use on testr and order | Whether two targets can reach each other |
 
 ## Set up
 
@@ -39,7 +39,7 @@ sudo ./lab.sh up attacker php
 sudo ./lab.sh verify
 ```
 
-`build` needs internet. The apps are installed but not started until the VM has moved to the isolated network. Allow a minute or two after `up` for an app to answer.
+`build` needs internet. Downloads are tried three times, and if a build still fails the script says so and shows the end of the log. The apps are installed but not started until the VM has moved to the isolated network. Allow a minute or two after `up` for an app to answer.
 
 ## Everyday use
 
